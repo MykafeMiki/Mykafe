@@ -96,9 +96,6 @@ export interface UnavailableIngredient {
   nameFr?: string;
   nameEs?: string;
   nameHe?: string;
-  // Voci del piatto che sono altri ingredienti col nome simile (normalizzate):
-  // con il Pomodoro esaurito i "Pomodorini ciliegia" restano
-  similarNames?: string[];
   substitute?: {
     id: string;
     name: string;

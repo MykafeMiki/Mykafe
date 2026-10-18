@@ -1,12 +1,6 @@
 import { fetchApi, fetchApiAuth, API_URL, supabase, getAuthToken } from './core'
 import type { Category, MenuItem, ModifierGroup, Modifier, UnavailableIngredient } from '@shared/types'
-import {
-  buildIngredientIndex,
-  descriptionMentions,
-  descriptionPartKeys,
-  fillDescriptionTranslations,
-  similarIngredientNames
-} from '@/lib/menuDescription'
+import { buildIngredientIndex, descriptionMentions, fillDescriptionTranslations } from '@/lib/menuDescription'
 import { buildIngredientCategoryMap, isIngredientAllowedInCategory, isModifierAllowedInCategory } from '@/lib/ingredientCategories'
 import { HIDING_INGREDIENTS_SELECT, buildHiddenItemIds } from '@/lib/hiddenDishes'
 import { buildLiveIngredientMap, resolveSubstitute } from '@/lib/menuSubstitutes'
@@ -98,9 +92,10 @@ export async function fetchMenuDirect(): Promise<Category[]> {
       .eq('active', true)
       .order('sortOrder', { ascending: true }),
 
-    // Ingredienti non disponibili. I piatti che li citano si cercano qui sotto a
-    // ogni lettura: la tabella pre-calcolata MenuItemUnavailableIngredient usa la
-    // regola vecchia (Pomodoro trovava anche i Pomodorini ciliegia)
+    // Ingredienti non disponibili. I piatti che li hanno tra le voci della
+    // descrizione si cercano qui sotto a ogni lettura: la tabella pre-calcolata
+    // MenuItemUnavailableIngredient usa la regola vecchia (Pomodoro trovava
+    // anche i Pomodorini ciliegia)
     supabase
       .from('Ingredient')
       .select('id, name, nameEn, nameFr, nameEs, nameHe')
@@ -132,15 +127,18 @@ export async function fetchMenuDirect(): Promise<Category[]> {
       .eq('hideDishes', true)
   ])
 
-  if (hidingResult.error) {
-    console.error('Hidden dishes fetch error:', hidingResult.error)
-  }
-  const hiddenItemIds = buildHiddenItemIds(hidingResult.error ? null : hidingResult.data)
-
   if (categoriesResult.error) {
     console.error('Menu fetch error:', categoriesResult.error)
     throw categoriesResult.error
   }
+
+  if (hidingResult.error) {
+    console.error('Hidden dishes fetch error:', hidingResult.error)
+  }
+  const hiddenItemIds = buildHiddenItemIds(
+    hidingResult.error ? null : hidingResult.data,
+    (categoriesResult.data || []).flatMap((c: { items?: { id: string }[] }) => c.items || [])
+  )
 
   // Se la lettura delle destinazioni fallisce (migrazione non ancora applicata,
   // RLS) non si filtra: meglio mostrare tutte le aggiunte che nasconderle tutte.
@@ -160,8 +158,7 @@ export async function fetchMenuDirect(): Promise<Category[]> {
   const substituteMap: Record<string, { id: string; name: string; nameEn?: string; nameFr?: string; nameEs?: string; nameHe?: string }> =
     (substitutesResult.data as { value?: Record<string, unknown> } | null)?.value as Record<string, { id: string; name: string }> || {}
 
-  // Ingredienti esauriti, ognuno con i nomi degli altri ingredienti che lo
-  // contengono (Pomodorini ciliegia per Pomodoro): quelle voci non si toccano
+  // Ingredienti esauriti
   const outOfStockIds = new Set<string>()
   const outOfStockIngredients: UnavailableIngredient[] = []
   for (const ing of outOfStockResult.data || []) {
@@ -172,11 +169,9 @@ export async function fetchMenuDirect(): Promise<Category[]> {
       nameEn: ing.nameEn,
       nameFr: ing.nameFr,
       nameEs: ing.nameEs,
-      nameHe: ing.nameHe,
-      similarNames: similarIngredientNames(ing, ingredientsResult.data || [])
+      nameHe: ing.nameHe
     })
   }
-  const outOfStockById = new Map(outOfStockIngredients.map(ing => [ing.id, ing]))
 
   // Filtra items e modifiers
   const filtered = categories.map(category => ({
@@ -194,21 +189,20 @@ export async function fetchMenuDirect(): Promise<Category[]> {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           .filter((assoc: any) => assoc.ingredient && !assoc.ingredient.inStock)
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          .map((assoc: any) => outOfStockById.get(assoc.ingredient.id) ?? {
+          .map((assoc: any) => ({
             id: assoc.ingredient.id,
             name: assoc.ingredient.name,
             nameEn: assoc.ingredient.nameEn,
             nameFr: assoc.ingredient.nameFr,
             nameEs: assoc.ingredient.nameEs,
             nameHe: assoc.ingredient.nameHe
-          })
+          }))
 
-        // ...e quelli citati nella descrizione: ricontrollati a ogni lettura, cosi'
-        // valgono anche per piatti creati o modificati dopo (e ingredienti rinominati)
+        // ...e quelli che sono una voce della descrizione: ricontrollati a ogni
+        // lettura, valgono anche per piatti creati o modificati dopo
         const descriptionMatches = outOfStockIngredients.filter(ing => descriptionMentions(described, ing))
 
         // Merge, deduplica e attacca sostituti se configurati
-        const partKeys = descriptionPartKeys(described)
         const seenIds = new Set<string>()
         const unavailableIngredients: UnavailableIngredient[] = []
         for (const ing of [...explicitUnavailable, ...descriptionMatches]) {
@@ -216,8 +210,6 @@ export async function fetchMenuDirect(): Promise<Category[]> {
             seenIds.add(ing.id)
             unavailableIngredients.push({
               ...ing,
-              // Solo i nomi simili che compaiono in questo piatto
-              similarNames: ing.similarNames?.filter(key => partKeys.has(key)),
               // Il sostituto vale solo se ammesso nella categoria di questo piatto
               substitute: resolveSubstitute(substituteMap[ing.id], liveIngredients, (subId) =>
                 !ingredientCategoryMap || isIngredientAllowedInCategory(ingredientCategoryMap, subId, category.id)

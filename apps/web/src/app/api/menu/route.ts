@@ -1,13 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import type { UnavailableIngredient } from "@shared/types";
-import {
-  buildIngredientIndex,
-  descriptionMentions,
-  descriptionPartKeys,
-  fillDescriptionTranslations,
-  similarIngredientNames,
-} from "@/lib/menuDescription";
+import { buildIngredientIndex, descriptionMentions, fillDescriptionTranslations } from "@/lib/menuDescription";
 import {
   buildIngredientCategoryMap,
   isIngredientAllowedInCategory,
@@ -62,9 +56,10 @@ export async function GET() {
         .eq("active", true)
         .order("sortOrder", { ascending: true }),
 
-      // Ingredienti non disponibili. I piatti che li citano si cercano qui sotto a
-      // ogni lettura: la tabella pre-calcolata MenuItemUnavailableIngredient usa la
-      // regola vecchia (Pomodoro trovava anche i Pomodorini ciliegia)
+      // Ingredienti non disponibili. I piatti che li hanno tra le voci della
+      // descrizione si cercano qui sotto a ogni lettura: la tabella pre-calcolata
+      // MenuItemUnavailableIngredient usa la regola vecchia (Pomodoro trovava
+      // anche i Pomodorini ciliegia)
       supabase.from("Ingredient").select("id, name, nameEn, nameFr, nameEs, nameHe").eq("inStock", false),
 
       // Tutti gli ingredienti: servono a tradurre le descrizioni voce per voce
@@ -83,7 +78,10 @@ export async function GET() {
     if (hidingResult.error) {
       console.error("Hidden dishes fetch error:", hidingResult.error);
     }
-    const hiddenItemIds = buildHiddenItemIds(hidingResult.error ? null : hidingResult.data);
+    const hiddenItemIds = buildHiddenItemIds(
+      hidingResult.error ? null : hidingResult.data,
+      (categoriesResult.data || []).flatMap((c) => c.items || [])
+    );
 
     // Se la lettura fallisce (migrazione non applicata) non si filtra: meglio
     // mostrare tutte le aggiunte che nasconderle tutte.
@@ -126,8 +124,7 @@ export async function GET() {
         { id: string; name: string }
       >) || {};
 
-    // Ingredienti esauriti, ognuno con i nomi degli altri ingredienti che lo
-    // contengono (Pomodorini ciliegia per Pomodoro): quelle voci non si toccano
+    // Ingredienti esauriti
     const outOfStockIds = new Set<string>();
     const outOfStockIngredients: UnavailableIngredient[] = [];
     for (const ing of outOfStockResult.data || []) {
@@ -139,10 +136,8 @@ export async function GET() {
         nameFr: ing.nameFr,
         nameEs: ing.nameEs,
         nameHe: ing.nameHe,
-        similarNames: similarIngredientNames(ing, ingredientsResult.data || []),
       });
     }
-    const outOfStockById = new Map(outOfStockIngredients.map((ing) => [ing.id, ing]));
 
     // Supabase nested select can return relation fields as object or single-item array.
     // Normalize access once to avoid brittle runtime/type errors.
@@ -188,25 +183,22 @@ export async function GET() {
           for (const assoc of item.ingredients || []) {
             const ingredient = getIngredientFromAssoc(assoc);
             if (ingredient && !ingredient.inStock) {
-              explicitUnavailable.push(
-                outOfStockById.get(ingredient.id) ?? {
-                  id: ingredient.id,
-                  name: ingredient.name,
-                  nameEn: ingredient.nameEn,
-                  nameFr: ingredient.nameFr,
-                  nameEs: ingredient.nameEs,
-                  nameHe: ingredient.nameHe,
-                }
-              );
+              explicitUnavailable.push({
+                id: ingredient.id,
+                name: ingredient.name,
+                nameEn: ingredient.nameEn,
+                nameFr: ingredient.nameFr,
+                nameEs: ingredient.nameEs,
+                nameHe: ingredient.nameHe,
+              });
             }
           }
 
-          // 2. Ingredienti citati nella descrizione: ricontrollati a ogni lettura, cosi'
-          //    valgono anche per piatti creati o modificati dopo (e ingredienti rinominati)
+          // 2. Ingredienti che sono una voce della descrizione: ricontrollati a ogni
+          //    lettura, valgono anche per piatti creati o modificati dopo
           const descriptionMatches = outOfStockIngredients.filter((ing) => descriptionMentions(described, ing));
 
           // Merge e deduplica per ingredientId
-          const partKeys = descriptionPartKeys(described);
           const seenIds = new Set<string>();
           const unavailableIngredients: UnavailableIngredient[] = [];
 
@@ -215,8 +207,6 @@ export async function GET() {
               seenIds.add(ing.id);
               unavailableIngredients.push({
                 ...ing,
-                // Solo i nomi simili che compaiono in questo piatto
-                similarNames: ing.similarNames?.filter((key) => partKeys.has(key)),
                 // Il sostituto vale solo se ammesso nella categoria di questo piatto
                 substitute: resolveSubstitute(
                   substituteMap[ing.id],

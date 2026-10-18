@@ -8,3 +8,8 @@
 .claude/
 .idea/
 .turbo/
+# Log del print-server (nomi e telefoni dei clienti) e file locali della CLI Supabase
+apps/print-server/logs/
+apps/print-server/logs-manuale.txt
+*.log
+supabase/.temp/

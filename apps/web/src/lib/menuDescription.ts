@@ -1,4 +1,4 @@
-import type { DishChanges, MenuItem, UnavailableIngredient } from '@shared/types'
+import type { DishChanges, IngredientSubstitution, MenuItem, UnavailableIngredient } from '@shared/types'
 import { getTranslatedDescription } from '@/lib/translations'
 
 function getUnavailableIngredientName(ing: UnavailableIngredient, locale: string): string {
@@ -32,16 +32,55 @@ function getVariants(word: string): string[] {
   return variants
 }
 
-// La voce della descrizione contiene il nome (anche al plurale)
-function partMentions(partLower: string, name: string): boolean {
-  const needle = name.trim().toLowerCase()
-  return !!needle && getVariants(needle).some((variant) => partLower.includes(variant))
+// La voce e' proprio questo ingrediente (anche al plurale): conta la voce
+// intera, non i nomi che le somigliano ("Pomodorini ciliegia" non e' "Pomodoro")
+function isVoce(voce: string, name?: string | null): boolean {
+  const needle = name ? foldName(name) : ''
+  return !!needle && getVariants(needle).includes(foldName(voce))
+}
+
+// Una voce puo' unire due ingredienti ("Pomodoro e basilico", "Tomato and basil"):
+// le due meta' contano come voci a se'. L'italiano vale anche come testo di
+// riserva nelle altre lingue.
+function splitVoce(part: string, locales: string[]): { halves: [string, string]; join: (a: string, b: string) => string } | null {
+  for (const locale of locales) {
+    const conjunction = VOCE_CONJUNCTIONS[locale]
+    if (!conjunction) continue
+    const halves = part.split(conjunction.split).map((h) => h.trim())
+    if (halves.length === 2 && halves[0] && halves[1]) return { halves: [halves[0], halves[1]], join: conjunction.join }
+  }
+  return null
+}
+
+// Cosa diventa una voce se e' un ingrediente esaurito: il suo sostituto, oppure
+// niente (text null). null se la voce non e' un ingrediente esaurito.
+function replaceVoce(
+  voce: string,
+  unavailableIngredients: UnavailableIngredient[],
+  locale: string
+): { text: string | null; substitution?: IngredientSubstitution } | null {
+  for (const ing of unavailableIngredients) {
+    const matchedLocal = isVoce(voce, getUnavailableIngredientName(ing, locale))
+    // Se la descrizione non si traduce il cliente straniero vede l'italiano:
+    // li' l'ingrediente esaurito compare con il nome italiano
+    const matchedItalian = !matchedLocal && locale !== 'it' && isVoce(voce, ing.name)
+    if (!matchedLocal && !matchedItalian) continue
+    const sub = ing.substitute
+    if (!sub) return { text: null }
+    // Nella stessa lingua della voce; una traduzione rovinata ("????") non si mostra
+    const localName = getUnavailableIngredientName(sub, locale)
+    return {
+      text: matchedLocal && !isBrokenTranslation(localName) ? localName : sub.name,
+      substitution: { from: ing.name, to: sub.name },
+    }
+  }
+  return null
 }
 
 interface ShownPart {
   text: string
-  // Ingrediente esaurito al cui posto c'e' questa voce (il suo sostituto)
-  replaces?: UnavailableIngredient
+  // Ingredienti esauriti sostituiti in questa voce (nomi in italiano)
+  substitutions: IngredientSubstitution[]
 }
 
 // Voci della descrizione senza gli ingredienti esauriti, con al loro posto il
@@ -51,40 +90,33 @@ function applyUnavailableIngredients(
   unavailableIngredients: UnavailableIngredient[],
   locale: string
 ): ShownPart[] {
-  const parts = description.split(',').map((p) => p.trim())
-
   const resultParts: ShownPart[] = []
-  for (const part of parts) {
-    const partLower = part.toLowerCase()
-    const partKey = foldName(part)
-    let replaced = false
+  for (const part of description.split(',').map((p) => p.trim())) {
+    const whole = replaceVoce(part, unavailableIngredients, locale)
+    if (whole) {
+      if (whole.text) resultParts.push({ text: whole.text, substitutions: whole.substitution ? [whole.substitution] : [] })
+      continue
+    }
 
-    for (const ing of unavailableIngredients) {
-      // Voce che e' un altro ingrediente col nome simile (Pomodorini ciliegia
-      // con Pomodoro esaurito): non si tocca
-      if (ing.similarNames?.includes(partKey)) continue
-      const matchedLocal = partMentions(partLower, getUnavailableIngredientName(ing, locale))
-      // Se la descrizione non si traduce il cliente straniero vede l'italiano:
-      // li' l'ingrediente esaurito compare con il nome italiano
-      const matchedItalian = !matchedLocal && locale !== 'it' && partMentions(partLower, ing.name)
-      if (matchedLocal || matchedItalian) {
-        const sub = ing.substitute
-        if (sub) {
-          // Nella stessa lingua della voce; una traduzione rovinata ("????") non si mostra
-          const localName = getUnavailableIngredientName(sub, locale)
-          resultParts.push({
-            text: matchedLocal && !isBrokenTranslation(localName) ? localName : sub.name,
-            replaces: ing,
-          })
-        }
-        replaced = true
-        break
+    // "Pomodoro e basilico": si guarda ognuna delle due meta'
+    const split = splitVoce(part, locale === 'it' ? ['it'] : [locale, 'it'])
+    const left = split && replaceVoce(split.halves[0], unavailableIngredients, locale)
+    const right = split && replaceVoce(split.halves[1], unavailableIngredients, locale)
+    if (split && (left || right)) {
+      const a = left ? left.text : split.halves[0]
+      const b = right ? right.text && right.text.charAt(0).toLowerCase() + right.text.slice(1) : split.halves[1]
+      const joined = a && b ? split.join(a, b) : a || b
+      if (joined) {
+        resultParts.push({
+          // Mantiene la maiuscola iniziale della voce originale
+          text: /^\p{Lu}/u.test(part) ? joined.charAt(0).toUpperCase() + joined.slice(1) : joined,
+          substitutions: [left?.substitution, right?.substitution].filter((s): s is IngredientSubstitution => !!s),
+        })
       }
+      continue
     }
 
-    if (!replaced) {
-      resultParts.push({ text: part })
-    }
+    resultParts.push({ text: part, substitutions: [] })
   }
 
   return resultParts
@@ -118,7 +150,7 @@ export function getDisplayDescription(item: MenuItem, locale: string): string | 
 export interface DishIngredient {
   label: string // come lo vede il cliente
   kitchenName: string // in italiano, per scontrino e schermo cucina
-  replaces?: string // ingrediente esaurito (in italiano) al cui posto c'e' questo
+  substitutions: IngredientSubstitution[] // esauriti sostituiti in questa voce
 }
 
 const shownParts = (item: MenuItem, locale: string): ShownPart[] => {
@@ -139,8 +171,8 @@ export function getDishIngredients(item: MenuItem, locale: string): DishIngredie
   const aligned = italian.length === local.length
   return local.map((part, i) => ({
     label: part.text,
-    kitchenName: part.replaces?.substitute?.name ?? (aligned ? italian[i].text : part.text),
-    replaces: part.replaces?.name,
+    kitchenName: aligned ? italian[i].text : part.text,
+    substitutions: part.substitutions,
   }))
 }
 
@@ -149,8 +181,8 @@ export function getDishIngredients(item: MenuItem, locale: string): DishIngredie
 export function getDishChanges(ingredients: DishIngredient[], removed: ReadonlySet<number> = new Set()): DishChanges {
   const changes: DishChanges = {}
   const substitutions = ingredients
-    .filter((ing, i) => ing.replaces && !removed.has(i))
-    .map((ing) => ({ from: ing.replaces!, to: ing.kitchenName }))
+    .filter((_, i) => !removed.has(i))
+    .flatMap((ing) => ing.substitutions)
   const removedIngredients = ingredients
     .filter((_, i) => removed.has(i))
     .map((ing) => ({ name: ing.kitchenName, label: ing.label }))
@@ -187,6 +219,15 @@ const CONJUNCTIONS: Record<DescriptionLocale, (a: string, b: string) => string> 
   fr: (a, b) => `${a} et ${b}`,
   es: (a, b) => `${a} y ${b}`,
   he: (a, b) => `${a} ו${b}`,
+}
+
+// Come si riconosce, lingua per lingua, una voce che unisce due ingredienti
+const VOCE_CONJUNCTIONS: Record<string, { split: RegExp; join: (a: string, b: string) => string }> = {
+  it: { split: /\s+e\s+/i, join: (a, b) => `${a} e ${b}` },
+  en: { split: /\s+and\s+/i, join: CONJUNCTIONS.en },
+  fr: { split: /\s+et\s+/i, join: CONJUNCTIONS.fr },
+  es: { split: /\s+y\s+/i, join: CONJUNCTIONS.es },
+  he: { split: /\s+ו(?=\S)/, join: CONJUNCTIONS.he },
 }
 
 // Confronto tollerante: senza accenti, maiuscole, spazi ("Cream cheese" = "Creamcheese")
@@ -272,53 +313,29 @@ export function fillDescriptionTranslations<T extends DescribedItem>(item: T, in
   return result
 }
 
-// ============ INGREDIENTI ESAURITI CITATI NELLE DESCRIZIONI ============
-
-const descriptionTexts = (item: DescribedItem) =>
-  [item.description, item.descriptionEn, item.descriptionFr, item.descriptionEs, item.descriptionHe]
-    .filter((d): d is string => !!d)
+// ============ INGREDIENTI CITATI NELLE DESCRIZIONI ============
 
 const allNames = (ing: IngredientNames) =>
   [ing.name, ing.nameEn, ing.nameFr, ing.nameEs, ing.nameHe].filter((n): n is string => !!n?.trim())
 
-// Nomi normalizzati di ALTRI ingredienti che contengono il nome di questo, in
-// qualunque lingua: per Pomodoro "Pomodorini ciliegia", "Passata pomodoro"...
-// Una voce che e' uno di questi e' quell'ingrediente, non questo: con il
-// Pomodoro esaurito i Pomodorini ciliegia restano nel menu.
-export function similarIngredientNames(
-  ing: IngredientNames & { id: string },
-  all: (IngredientNames & { id: string })[]
-): string[] {
+// Le voci di una parte della descrizione: la parte intera e, se unisce due
+// ingredienti, le sue due meta' (in qualunque lingua)
+const vociOf = (part: string): string[] => {
+  const split = splitVoce(part, Object.keys(VOCE_CONJUNCTIONS))
+  return split ? [part, ...split.halves] : [part]
+}
+
+// Il piatto ha l'ingrediente tra le voci della descrizione italiana, quella che
+// il proprietario scrive (le traduzioni salvate possono essere rimaste indietro).
+// Conta la voce intera: con il Pomodoro esaurito o nascosto, i "Pomodorini
+// ciliegia" e la "Passata pomodoro" restano. Si ricalcola a ogni lettura del
+// menu, quindi vale anche per piatti creati, descrizioni cambiate o
+// ingredienti rinominati dopo.
+export function descriptionMentions(item: DescribedItem, ing: IngredientNames): boolean {
   const names = allNames(ing)
-  // "Pomodori" e' ancora il Pomodoro, anche se un altro ingrediente si chiama cosi'
-  const own = new Set(names.flatMap(n => getVariants(foldName(n))))
-  const similar = new Set<string>()
-  for (const other of all) {
-    if (!other || other.id === ing.id) continue
-    for (const otherName of allNames(other)) {
-      if (!names.some(n => partMentions(otherName.toLowerCase(), n))) continue
-      for (const key of getVariants(foldName(otherName))) {
-        if (key && !own.has(key)) similar.add(key)
-      }
-    }
-  }
-  return [...similar]
-}
-
-// Voci normalizzate delle descrizioni del piatto, in tutte le lingue
-export function descriptionPartKeys(item: DescribedItem): Set<string> {
-  return new Set(descriptionTexts(item).flatMap(d => d.split(',').map(foldName)).filter(Boolean))
-}
-
-// Il piatto cita l'ingrediente nella descrizione, in qualunque lingua (escluse le
-// voci che sono altri ingredienti col nome simile). Ricalcolata a ogni lettura del
-// menu, vale anche per piatti creati, descrizioni cambiate o ingredienti rinominati
-// dopo che l'ingrediente e' finito.
-export function descriptionMentions(item: DescribedItem, ing: { name: string; similarNames?: string[] }): boolean {
-  const similar = new Set(ing.similarNames || [])
-  return descriptionTexts(item).some(d => d.split(',').some(part =>
-    !similar.has(foldName(part)) && partMentions(part.toLowerCase(), ing.name)
-  ))
+  return (item.description || '')
+    .split(',')
+    .some((part) => vociOf(part).some((voce) => names.some((name) => isVoce(voce, name))))
 }
 
 // Voci della descrizione che non corrispondono a nessun ingrediente:
