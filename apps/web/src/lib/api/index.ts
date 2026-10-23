@@ -16,6 +16,7 @@ export {
   getAdminCategories,
   createCategory,
   updateCategory,
+  deleteCategory,
   createMenuItem,
   updateMenuItem,
   updateItemAvailability,

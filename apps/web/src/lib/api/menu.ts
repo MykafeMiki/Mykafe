@@ -329,6 +329,11 @@ export const updateCategory = (id: string, data: { name?: string; description?: 
     body: JSON.stringify(data),
   })
 
+export const deleteCategory = (id: string) =>
+  fetchApiAuth<{ success: boolean }>(`/menu/categories/${id}`, {
+    method: 'DELETE',
+  })
+
 export const createMenuItem = (data: { name: string; description?: string; price: number; categoryId: string; imageUrl?: string; sortOrder?: number }) =>
   fetchApiAuth<MenuItem>('/menu/items', {
     method: 'POST',

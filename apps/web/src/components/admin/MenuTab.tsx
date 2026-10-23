@@ -5,7 +5,7 @@ import { Plus, QrCode, Edit, ToggleLeft, ToggleRight, Trash2, X, Upload, Image a
 import { useTranslations } from 'next-intl'
 import { formatPrice } from '@/lib/utils'
 import {
-  getAdminCategories, updateCategory, uploadSectionImage, updateItemAvailability, deleteMenuItem, clearMenuCache
+  getAdminCategories, updateCategory, deleteCategory, uploadSectionImage, updateItemAvailability, deleteMenuItem, clearMenuCache
 } from '@/lib/api'
 import {
   getSushiStatus, isSushiTimeActive, getTimerConfig, saveTimerConfig,
@@ -88,6 +88,29 @@ export function MenuTab({ categories, onUpdate, t, tc }: MenuTabProps) {
       }
     } finally {
       setDeletingItem(null)
+    }
+  }
+
+  const handleDeleteCategory = async (category: Category) => {
+    const count = category.items?.length ?? 0
+    const warning = count > 0
+      ? `Eliminare definitivamente la sezione "${category.name}" e i suoi ${count} piatti?`
+      : `Eliminare definitivamente la sezione "${category.name}"?`
+    if (!confirm(warning)) return
+    setTogglingCategory(category.id)
+    try {
+      await deleteCategory(category.id)
+      clearMenuCache()
+      await onUpdate()
+    } catch (err) {
+      console.error('Failed to delete category:', err)
+      if (err instanceof Error && err.message.includes('409')) {
+        alert('Un piatto di questa sezione è in ordini delle ultime 24 ore: per ora nascondi la sezione, potrai eliminarla dopo l\'archiviazione degli ordini.')
+      } else {
+        alert('Errore nell\'eliminazione della sezione')
+      }
+    } finally {
+      setTogglingCategory(null)
     }
   }
 
@@ -518,6 +541,14 @@ export function MenuTab({ categories, onUpdate, t, tc }: MenuTabProps) {
                         className="p-1 text-gray-400 hover:text-gray-600"
                       >
                         <Edit className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteCategory(category)}
+                        disabled={togglingCategory === category.id}
+                        className="p-1 text-gray-400 hover:text-red-600 disabled:opacity-50"
+                        title="Elimina sezione"
+                      >
+                        <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>

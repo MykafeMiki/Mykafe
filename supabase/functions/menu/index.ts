@@ -350,11 +350,22 @@ Deno.serve(async (req) => {
     // POST /menu/categories - Create category
     if (req.method === "POST" && subPath[0] === "categories") {
       const body = await req.json();
-      const { name, description, sortOrder } = body;
+      const { name, description, imageUrl, sortOrder } = body;
 
       // Generate a cuid-like ID
       const id = "c" + crypto.randomUUID().replace(/-/g, "").slice(0, 24);
       const now = new Date().toISOString();
+
+      // Senza un ordine esplicito la nuova sezione va in fondo al menu
+      let order = sortOrder;
+      if (order === undefined || order === null) {
+        const { data: last } = await supabase
+          .from("Category")
+          .select("sortOrder")
+          .order("sortOrder", { ascending: false })
+          .limit(1);
+        order = ((last?.[0]?.sortOrder as number | undefined) ?? 0) + 1;
+      }
 
       const { data: category, error } = await supabase
         .from("Category")
@@ -362,7 +373,9 @@ Deno.serve(async (req) => {
           id,
           name,
           description,
-          sortOrder: sortOrder || 0,
+          imageUrl: imageUrl || null,
+          sortOrder: order,
+          active: true,
           updatedAt: now,
         })
         .select()
@@ -745,6 +758,63 @@ Deno.serve(async (req) => {
 
       const { error } = await supabase.from("MenuItem").delete().eq("id", itemId);
 
+      if (error) throw error;
+
+      lastMenuUpdate = Date.now();
+
+      return new Response(JSON.stringify({ success: true }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // DELETE /menu/categories/:id - Delete category with all its items
+    if (req.method === "DELETE" && subPath[0] === "categories" && subPath[1] && !subPath[2]) {
+      const categoryId = subPath[1];
+
+      const { data: items, error: itemsError } = await supabase
+        .from("MenuItem")
+        .select("id")
+        .eq("categoryId", categoryId);
+      if (itemsError) throw itemsError;
+      const itemIds = (items || []).map((i: { id: string }) => i.id);
+
+      if (itemIds.length > 0) {
+        // Stesso vincolo dell'eliminazione piatto: ordini delle ultime 24h bloccano
+        const { count, error: countError } = await supabase
+          .from("OrderItem")
+          .select("id", { count: "exact", head: true })
+          .in("menuItemId", itemIds);
+        if (countError) throw countError;
+        if (count && count > 0) {
+          return new Response(JSON.stringify({ error: "Category has items in active orders" }), {
+            status: 409,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+
+        const { data: groups } = await supabase
+          .from("ModifierGroup")
+          .select("id")
+          .in("menuItemId", itemIds);
+        const groupIds = (groups || []).map((g: { id: string }) => g.id);
+        if (groupIds.length > 0) {
+          await supabase.from("Modifier").delete().in("modifierGroupId", groupIds);
+          await supabase.from("ModifierGroup").delete().in("id", groupIds);
+        }
+
+        await supabase.from("MenuItemIngredient").delete().in("menuItemId", itemIds);
+        await supabase.from("MenuItemUnavailableIngredient").delete().in("menuItemId", itemIds);
+
+        const { error: delItemsError } = await supabase
+          .from("MenuItem")
+          .delete()
+          .eq("categoryId", categoryId);
+        if (delItemsError) throw delItemsError;
+      }
+
+      await supabase.from("IngredientCategory").delete().eq("categoryId", categoryId);
+
+      const { error } = await supabase.from("Category").delete().eq("id", categoryId);
       if (error) throw error;
 
       lastMenuUpdate = Date.now();
