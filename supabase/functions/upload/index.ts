@@ -21,10 +21,7 @@ Deno.serve(async (req) => {
     // Upload e cancellazione immagini sono operazioni admin.
     if (!(await verifyAdminToken(req))) return unauthorizedResponse(corsHeaders);
 
-    const supabase = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      getSecretKey()
-    );
+    const supabase = createClient(Deno.env.get("SUPABASE_URL") ?? "", getSecretKey());
 
     const url = new URL(req.url);
     const pathParts = url.pathname.split("/").filter(Boolean);
@@ -95,6 +92,8 @@ Deno.serve(async (req) => {
       const { data, error } = await supabase.storage.from("menu-images").upload(fileName, file, {
         contentType: file.type,
         upsert: true,
+        // Sezioni: stesso URL a ogni sostituzione, quindi cache breve.
+        ...(isSection ? { cacheControl: "60" } : {}),
       });
 
       if (error) throw error;

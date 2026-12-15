@@ -114,6 +114,15 @@ export const menuSections: MenuSection[] = [
   },
 ];
 
+const SUPABASE_URL = (process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://biefwzrprjqusjynqwus.supabase.co').replace('supabase.con', 'supabase.co')
+
+// Foto di sezione caricata dall'admin. Il nome non ha estensione (il tipo lo
+// dice lo storage), così l'URL è lo stesso per JPG, PNG o WebP. Se non esiste
+// si usa `section.image`.
+export function getSectionUploadUrl(sectionId: string): string {
+  return `${SUPABASE_URL}/storage/v1/object/public/menu-images/sections/${sectionId}`
+}
+
 // Mappa per associare le categorie alle sezioni basandosi sul nome della categoria
 export const categoryToSectionMap: Record<string, string> = {
   // Sezione Panini (categoria unificata nel DB si chiama "Panini"; "Toast" mantenuto per retrocompatibilità)

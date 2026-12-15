@@ -16,7 +16,7 @@ import { useRef, useEffect, useState, useMemo, useCallback, type ReactNode } fro
 import Image from 'next/image'
 import { useLocale, useTranslations } from 'next-intl'
 import { MenuItemCard } from '@/components/menu/MenuItemCard'
-import { menuSections, categoryToSectionMap, getSectionName } from '@/components/menu/MenuSections'
+import { menuSections, categoryToSectionMap, getSectionName, getSectionUploadUrl } from '@/components/menu/MenuSections'
 import { getTranslatedName, getTranslatedDescription } from '@/lib/translations'
 import { cn, type PriceContext } from '@/lib/utils'
 import type { Category, MenuItem } from '@shared/types'
@@ -31,6 +31,21 @@ function getAreaIdForCategory(categoryName: string): string | undefined {
   const lower = categoryName.toLowerCase()
   const entry = Object.entries(categoryToSectionMap).find(([key]) => lower.includes(key.toLowerCase()))
   return entry?.[1]
+}
+
+// Foto caricata dall'admin, altrimenti quella fissa del sito.
+function SectionImage({ sectionId, fallback }: { sectionId: string; fallback: string }) {
+  const [missing, setMissing] = useState(false)
+  return (
+    <Image
+      src={missing ? fallback : getSectionUploadUrl(sectionId)}
+      onError={() => setMissing(true)}
+      alt=""
+      fill
+      className="object-cover"
+      sizes="72px"
+    />
+  )
 }
 
 // Le categorie dell'area "toast" (Panini, Bagel, Focaccia farcita...) si
@@ -250,7 +265,7 @@ export function SidebarMenuLayout({
                     )}
                   >
                     {entry.image ? (
-                      <Image src={entry.image} alt="" fill className="object-cover" sizes="72px" />
+                      <SectionImage sectionId={entry.key} fallback={entry.image} />
                     ) : (
                       <span className="text-lg font-display font-bold text-primary-600">
                         {entry.label.charAt(0).toUpperCase()}

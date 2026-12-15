@@ -13,14 +13,12 @@ import {
   fetchClosureConfig, saveClosureConfigToServer,
   type TimerConfig, type ClosureConfig
 } from '@/lib/menuTimers'
-import { menuSections, categoryToSectionMap, type MenuSection } from '@/components/menu/MenuSections'
+import { menuSections, categoryToSectionMap, getSectionUploadUrl, type MenuSection } from '@/components/menu/MenuSections'
 import { CategoryModal } from './CategoryModal'
 import { TimerConfigModal } from './TimerConfigModal'
 import { ClosureConfigModal } from './ClosureConfigModal'
 import { AdminItemModal } from './AdminItemModal'
 import type { Category, MenuItem } from '@shared/types'
-
-const SUPABASE_URL = (process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://biefwzrprjqusjynqwus.supabase.co').replace('supabase.con', 'supabase.co')
 
 export interface MenuTabProps {
   categories: Category[]
@@ -44,6 +42,8 @@ export function MenuTab({ categories, onUpdate, t, tc }: MenuTabProps) {
   const [uploadingItemId, setUploadingItemId] = useState<string | null>(null)
   const [uploadingSectionId, setUploadingSectionId] = useState<string | null>(null)
   const [sectionImageVersions, setSectionImageVersions] = useState<Record<string, number>>({})
+  // Evita che il browser mostri una foto di sezione vecchia riaprendo l'admin.
+  const [openedAt] = useState(() => Date.now())
   const fileInputRefs = useRef<Record<string, HTMLInputElement | null>>({})
   const sectionFileInputRefs = useRef<Record<string, HTMLInputElement | null>>({})
 
@@ -137,6 +137,7 @@ export function MenuTab({ categories, onUpdate, t, tc }: MenuTabProps) {
       }))
     } catch (err) {
       console.error('Failed to upload section image:', err)
+      alert(t('saveError'))
     } finally {
       setUploadingSectionId(null)
     }
@@ -367,10 +368,8 @@ export function MenuTab({ categories, onUpdate, t, tc }: MenuTabProps) {
 
         <div className="grid grid-cols-3 gap-3">
           {menuSections.map((section) => {
-            const version = sectionImageVersions[section.id]
-            const imageUrl = version
-              ? `${SUPABASE_URL}/storage/v1/object/public/menu-images/sections/${section.id}.jpg?v=${version}`
-              : section.image
+            const version = sectionImageVersions[section.id] ?? openedAt
+            const imageUrl = `${getSectionUploadUrl(section.id)}?v=${version}`
 
             return (
               <div key={section.id} className="relative group">
@@ -399,13 +398,8 @@ export function MenuTab({ categories, onUpdate, t, tc }: MenuTabProps) {
                     className="w-full h-full object-cover"
                     onError={(e) => {
                       const target = e.target as HTMLImageElement
-                      if (target.src !== section.image) {
+                      if (target.getAttribute('src') !== section.image) {
                         target.src = section.image
-                        setSectionImageVersions(prev => {
-                          const newVersions = { ...prev }
-                          delete newVersions[section.id]
-                          return newVersions
-                        })
                       }
                     }}
                   />
