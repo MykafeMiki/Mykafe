@@ -99,6 +99,9 @@ export function useMenuPageState(qrCodeOverride?: string, kioskGuard = false) {
     async function loadData() {
       if (!tableId) return
       try {
+        // Il menu non dipende dal tavolo: parte subito, in parallelo
+        const menuPromise = getMenu()
+        menuPromise.catch(() => {})
         const table = await getTableByQr(tableId)
         setTableNumber(table.number)
         setTableDbId(table.id)
@@ -107,7 +110,7 @@ export function useMenuPageState(qrCodeOverride?: string, kioskGuard = false) {
 
         const context: MenuContext = table.isCounter ? 'bar' : 'table'
         const [menuData, customers, existingSession] = await Promise.all([
-          getMenu(),
+          menuPromise,
           getTableCustomers(table.id).catch(() => [] as TableCustomer[]),
           table.isCounter
             ? Promise.resolve(null)

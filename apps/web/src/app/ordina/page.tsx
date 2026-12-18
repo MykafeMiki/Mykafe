@@ -169,7 +169,7 @@ export default function OrdinaPage() {
 
   // Check chiusura separato: non blocca il caricamento del menu
   useEffect(() => {
-    if (loading) return
+    // Parte subito, in parallelo al menu
     fetchClosureConfig()
       .then(config => {
         setClosureConfig(config)
@@ -180,7 +180,7 @@ export default function OrdinaPage() {
         }
       })
       .catch(e => console.error('fetchClosureConfig error:', e))
-  }, [loading])
+  }, [])
 
   // La data preselezionata (oggi) puo' non essere ordinabile: si passa alla prima disponibile
   const firstAvailableKey = availableDates[0]?.toDateString()

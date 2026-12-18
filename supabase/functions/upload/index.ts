@@ -93,7 +93,7 @@ Deno.serve(async (req) => {
         contentType: file.type,
         upsert: true,
         // Sezioni: stesso URL a ogni sostituzione, quindi cache breve.
-        ...(isSection ? { cacheControl: "60" } : {}),
+        ...(folder === "sections" ? { cacheControl: "60" } : {}),
       });
 
       if (error) throw error;

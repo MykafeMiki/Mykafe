@@ -8,7 +8,8 @@ import { buildLiveIngredientMap, resolveSubstitute } from '@/lib/menuSubstitutes
 // ============ MENU BASIC ============
 
 // Bypass Edge Function (deployed version has outdated filter logic) — query Supabase directly
-export const getMenu = () => fetchMenuDirect()
+// Cache locale di 1 minuto: la seconda apertura e' immediata
+export const getMenu = () => getMenuCached()
 export const getMenuItem = (id: string) => fetchApi<MenuItem>(`/menu/items/${id}`)
 
 // ============ MENU CACHING (Query Diretta Supabase) ============
